@@ -40,3 +40,10 @@ yarn-error.log*
 next-env.d.ts
 
 /src/generated/prisma
+
+# Local databases and their journals
+*.db
+*.db-*
+!.env.example
+__pycache__/
+*.pyc

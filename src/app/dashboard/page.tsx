@@ -1,5 +1,5 @@
-import { Suspense } from "react";
 import { auth } from "@/lib/auth";
+import { certificateLimit } from "@/lib/plans";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import { Dashboard } from "@/components/Dashboard";
@@ -22,10 +22,7 @@ export default async function DashboardPage() {
     redirect("/login");
   }
 
-  let limit = 100;
-  if (user.plan === "PRO") limit = 10000;
-  if (user.plan === "EXPERT") limit = Infinity;
-
+  const limit = certificateLimit(user.plan);
   const remaining = limit === Infinity ? "Unlimited" : limit - user.certificatesGenerated;
 
   return (

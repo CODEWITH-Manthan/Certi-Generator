@@ -4,23 +4,19 @@ import bcrypt from "bcrypt";
 
 export async function POST(req: Request) {
   try {
-    const { name, email, password } = await req.json();
+    const { name, email, password } = await req.json().catch(() => null) ?? {};
 
-    if (!email || !password) {
+    if (typeof email !== "string" || !email.trim() || typeof password !== "string" || !password) {
       return NextResponse.json(
         { message: "Email and password are required" },
         { status: 400 }
       );
     }
 
-    const existingUser = await prisma.user.findUnique({
-      where: { email },
-    });
-
-    if (existingUser) {
+    if (typeof name !== "undefined" && typeof name !== "string") {
       return NextResponse.json(
-        { message: "User already exists" },
-        { status: 409 }
+        { message: "Name must be text" },
+        { status: 400 }
       );
     }
 
@@ -29,7 +25,7 @@ export async function POST(req: Request) {
     const newUser = await prisma.user.create({
       data: {
         name,
-        email,
+        email: email.trim(),
         password: hashedPassword,
         plan: "FREE",
       },
@@ -40,7 +36,9 @@ export async function POST(req: Request) {
       { status: 201 }
     );
   } catch (error) {
-    console.error("Registration error:", error);
+    if (error && typeof error === "object" && "code" in error && error.code === "P2002") {
+      return NextResponse.json({ message: "User already exists" }, { status: 409 });
+    }
     return NextResponse.json(
       { message: "Internal server error" },
       { status: 500 }

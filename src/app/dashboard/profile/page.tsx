@@ -13,7 +13,6 @@ import {
   ArrowLeft,
   Zap,
   Crown,
-  Star,
 } from "lucide-react";
 import Link from "next/link";
 

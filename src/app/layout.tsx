@@ -3,8 +3,8 @@ import "./globals.css";
 import Navbar from "@/components/Navbar";
 
 export const metadata: Metadata = {
-  title: "CertiGen | Brutalist SaaS",
-  description: "Generate certificates with a premium brutalist design.",
+  title: "CertiGen | Certificate Batch Assistant",
+  description: "Prepare and review certificate batches with an AI assistant.",
 };
 
 export default function RootLayout({

@@ -5,6 +5,9 @@ import { PrismaAdapter } from "@auth/prisma-adapter";
 import { prisma } from "./prisma";
 import bcrypt from "bcrypt";
 
+const googleClientId = process.env.GOOGLE_CLIENT_ID || process.env.AUTH_GOOGLE_ID;
+const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET || process.env.AUTH_GOOGLE_SECRET;
+
 export const {
   handlers,
   auth,
@@ -13,10 +16,9 @@ export const {
 } = NextAuth({
   adapter: PrismaAdapter(prisma),
   providers: [
-    GoogleProvider({
-      clientId: process.env.GOOGLE_CLIENT_ID,
-      clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-    }),
+    ...(googleClientId && googleClientSecret
+      ? [GoogleProvider({ clientId: googleClientId, clientSecret: googleClientSecret })]
+      : []),
     CredentialsProvider({
       name: "Credentials",
       credentials: {
@@ -24,16 +26,16 @@ export const {
         password: { label: "Password", type: "password" },
       },
       async authorize(credentials) {
-        if (!credentials?.email || !credentials?.password) return null;
+        if (typeof credentials.email !== "string" || typeof credentials.password !== "string") return null;
 
         const user = await prisma.user.findUnique({
-          where: { email: credentials.email as string },
+          where: { email: credentials.email.trim() },
         });
 
         if (!user || !user.password) return null;
 
         const isValid = await bcrypt.compare(
-          credentials.password as string,
+          credentials.password,
           user.password
         );
 

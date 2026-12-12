@@ -5,6 +5,30 @@ import { useState } from "react";
 import Script from "next/script";
 import { useRouter } from "next/navigation";
 
+interface PaymentResult {
+  razorpay_payment_id: string;
+  razorpay_subscription_id: string;
+  razorpay_signature: string;
+}
+
+interface CheckoutOptions {
+  key?: string;
+  subscription_id: string;
+  name: string;
+  description: string;
+  handler: (response: PaymentResult) => Promise<void>;
+  theme: { color: string };
+}
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: CheckoutOptions) => {
+      open(): void;
+      on(event: "payment.failed", handler: (response: { error: { description: string } }) => void): void;
+    };
+  }
+}
+
 export default function PricingPage() {
   const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
   const router = useRouter();
@@ -32,7 +56,7 @@ export default function PricingPage() {
         subscription_id: data.subscriptionId,
         name: "Certi-Generator",
         description: `${planName} Plan Subscription`,
-        handler: async function (response: any) {
+        handler: async function (response: PaymentResult) {
           try {
             // 3. Verify the session and activate the plan
             const verifyRes = await fetch("/api/razorpay/verify-session", {
@@ -42,7 +66,6 @@ export default function PricingPage() {
                 razorpay_payment_id: response.razorpay_payment_id,
                 razorpay_subscription_id: response.razorpay_subscription_id,
                 razorpay_signature: response.razorpay_signature,
-                planId: planId,
               }),
             });
 
@@ -54,7 +77,7 @@ export default function PricingPage() {
             } else {
               alert(verifyData.detail || "Payment verification failed");
             }
-          } catch (err) {
+          } catch {
             alert("Error verifying payment");
           }
         },
@@ -63,13 +86,14 @@ export default function PricingPage() {
         },
       };
 
-      const rzp1 = new (window as any).Razorpay(options);
-      rzp1.on("payment.failed", function (response: any) {
+      if (!window.Razorpay) throw new Error("Checkout is still loading");
+      const rzp1 = new window.Razorpay(options);
+      rzp1.on("payment.failed", function (response) {
         alert(response.error.description);
       });
       rzp1.open();
 
-    } catch (err) {
+    } catch {
       alert("Error starting checkout");
     } finally {
       setLoadingPlan(null);

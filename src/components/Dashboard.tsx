@@ -2,6 +2,8 @@
 import React, { useState, useEffect } from "react";
 import { Dropzone } from "./Dropzone";
 import { Designer, type FieldConfig } from "./Designer";
+import { BatchAssistant } from "./BatchAssistant";
+import { fieldKeys, type Mapping } from "@/lib/batch-plan";
 import { DataEditor } from "./DataEditor";
 import { ProgressModal, type ProgressStep } from "./ProgressModal";
 import { Notification, type ToastProps } from "./Notification";
@@ -162,7 +164,9 @@ export const Dashboard: React.FC = () => {
   const [templateUrl, setTemplateUrl] = useState<string>("");
   const [columns, setColumns] = useState<string[]>([]);
   const [excelData, setExcelData] = useState<Record<string, string>[]>([]);
-  const [sampleData, setSampleData] = useState<Record<string, string>>({});
+  const [previewRevision, setPreviewRevision] = useState(0);
+  const [sampleIndex, setSampleIndex] = useState(0);
+  const sampleData = excelData[sampleIndex] ?? excelData[0] ?? {};
   const [isLoadingColumns, setIsLoadingColumns] = useState(false);
   const [certsGenerated, setCertsGenerated] = useState(0);
 
@@ -248,60 +252,53 @@ export const Dashboard: React.FC = () => {
     }
   }, [templateFile]);
 
-  useEffect(() => {
-    if (excelFile) {
-      fetchColumns(excelFile);
-    } else {
-      setColumns([]);
-      setExcelData([]);
-      setSampleData({});
-    }
-  }, [excelFile]);
-
   const showToast = (message: string, type: "success" | "error" | "info") => {
     setToast({ id: Math.random().toString(), message, type });
   };
 
-  const fetchColumns = async (file: File) => {
-    setIsLoadingColumns(true);
+  useEffect(() => {
+    setColumns([]);
+    setExcelData([]);
+    setSampleIndex(0);
+    setIsLoadingColumns(Boolean(excelFile));
+    if (!excelFile) return;
+    const controller = new AbortController();
     const formData = new FormData();
-    formData.append("excel", file);
-    try {
-      const response = await fetch(`${API_BASE}/parse-excel`, {
-        method: "POST",
-        body: formData,
-      });
-      if (!response.ok) throw new Error("Unable to parse Excel file columns.");
-      const data = await response.json();
-      setColumns(data.columns);
-      if (data.data) setExcelData(data.data);
-      if (data.sample_data) setSampleData(data.sample_data);
-      showToast(`Excel loaded: ${data.columns.length} columns detected.`, "success");
-
-      const newFields = { ...fields };
-      const colLower = data.columns.map((c: string) => c.toLowerCase());
-      const mapHelper = (fieldKey: string, synonyms: string[]) => {
-        const index = colLower.findIndex((c: string) => {
-          /* split column name into words to avoid substring matches like "candidate" containing "date" */
-          const words = c.split(/[^a-z0-9]/).filter(Boolean);
-          return synonyms.some((syn) =>
-            words.includes(syn) || c === syn /* also allow exact match */
-          );
+    formData.append("excel", excelFile);
+    async function parse() {
+      try {
+        const response = await fetch(API_BASE + "/parse-excel", {
+          method: "POST", body: formData, signal: controller.signal,
         });
-        if (index !== -1) newFields[fieldKey].column = data.columns[index];
-      };
-      mapHelper("name", ["name", "recipient", "student", "candidate", "participant"]);
-      mapHelper("course", ["course", "program", "class", "subject", "event", "competition"]);
-      mapHelper("date", ["date", "issue", "award", "completed", "time"]);
-      mapHelper("cert_id", ["id", "uuid", "cert", "number", "code", "reference"]);
-      setFields(newFields);
-    } catch (err: any) {
-      showToast(err.message || "Failed to load columns.", "error");
-      setExcelFile(null);
-    } finally {
-      setIsLoadingColumns(false);
+        if (!response.ok) throw new Error("Unable to read spreadsheet columns.");
+        const data: { columns: string[]; data: Record<string, string>[] } = await response.json();
+        if (controller.signal.aborted) return;
+        setColumns(data.columns);
+        setExcelData(data.data);
+        const aliases = {
+          name: ["name", "recipient", "student", "candidate", "participant"],
+          course: ["course", "program", "class", "subject", "event", "competition"],
+          date: ["date", "issue", "award", "completed", "time"],
+          cert_id: ["id", "uuid", "cert", "number", "code", "reference"],
+        };
+        setFields(previous => Object.fromEntries(fieldKeys.map(key => {
+          const column = data.columns.find(header =>
+            header.toLowerCase().split(/[^a-z0-9]+/).some(word => aliases[key].includes(word)));
+          return [key, { ...previous[key], column: column ?? "" }];
+        })));
+        showToast("Spreadsheet loaded.", "success");
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          showToast(error instanceof Error ? error.message : "Unable to load spreadsheet.", "error");
+          setExcelFile(null);
+        }
+      } finally {
+        if (!controller.signal.aborted) setIsLoadingColumns(false);
+      }
     }
-  };
+    void parse();
+    return () => controller.abort();
+  }, [excelFile]);
 
   const handleGenerate = async () => {
     if (!templateFile || excelData.length === 0) {
@@ -344,7 +341,7 @@ export const Dashboard: React.FC = () => {
         isItalic: f.isItalic,
       };
       return acc;
-    }, {} as Record<string, any>);
+    }, {} as Record<string, Omit<FieldConfig, "label" | "previewText" | "icon">>);
 
     formData.append("mapping", JSON.stringify(mappingsToSend));
 
@@ -379,11 +376,11 @@ export const Dashboard: React.FC = () => {
       updateStep(3, "completed");
       setCertsGenerated((prev) => prev + excelData.length);
       showToast("Certificates compiled successfully!", "success");
-    } catch (err: any) {
+    } catch (err) {
       setProgressSteps((prev) =>
         prev.map((s) => (s.status === "running" ? { ...s, status: "failed" as const } : s))
       );
-      setErrorMsg(err.message || "Failed to generate certificates.");
+      setErrorMsg(err instanceof Error ? err.message : "Failed to generate certificates.");
       showToast("Failed to compile certificates.", "error");
     }
   };
@@ -786,6 +783,18 @@ export const Dashboard: React.FC = () => {
         </div>
       </section>
 
+      <BatchAssistant
+        columns={columns} rows={excelData}
+        key={JSON.stringify(columns) + (excelFile?.lastModified ?? "") + (excelFile?.name ?? "")}
+        current={Object.fromEntries(fieldKeys.map(key => [key, fields[key].column])) as Mapping}
+        onApply={(mapping, sample) => {
+          setFields(previous => Object.fromEntries(fieldKeys.map(key => [key, { ...previous[key], column: mapping[key] }])));
+          setSampleIndex(sample);
+          setPreviewRevision(revision => revision + 1);
+          showToast("Draft applied to the designer.", "success");
+        }}
+      />
+
       {/* ── Designer / Field Mapper ─────────────────────── */}
       {templateUrl ? (
         <section style={{ padding: "40px 0" }}>
@@ -857,6 +866,7 @@ export const Dashboard: React.FC = () => {
               columns={columns}
               fields={fields}
               sampleData={sampleData}
+              previewRevision={previewRevision}
               onChange={setFields}
             />
 
@@ -894,7 +904,7 @@ export const Dashboard: React.FC = () => {
                   data={excelData}
                   onChange={(newData) => {
                     setExcelData(newData);
-                    if (newData.length > 0) setSampleData(newData[0]);
+                    setSampleIndex(0);
                   }}
                 />
               </div>
@@ -948,7 +958,7 @@ export const Dashboard: React.FC = () => {
                   marginTop: 6,
                 }}
               >
-                Once you upload a certificate template above, you'll see the field positioning editor here.
+                Once you upload a certificate template above, you&apos;ll see the field positioning editor here.
               </p>
             </div>
           </div>

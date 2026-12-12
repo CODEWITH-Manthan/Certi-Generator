@@ -1,83 +1,40 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { certificateLimit } from "@/lib/plans";
 
-const FASTAPI_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
+const service = process.env.FASTAPI_URL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 
-export async function POST(req: NextRequest) {
+export async function POST(request: Request) {
+  const userId = (await auth())?.user?.id;
+  if (!userId) return NextResponse.json({ detail: "Unauthorized" }, { status: 401 });
+  const key = process.env.BACKEND_API_KEY;
+  if (!key) return NextResponse.json({ detail: "Certificate service is not configured" }, { status: 503 });
   try {
-    const session = await auth();
-    if (!session || !session.user || !session.user.email) {
-      return NextResponse.json({ detail: "Unauthorized" }, { status: 401 });
+    const form = await request.formData();
+    const raw = form.get("excel_data");
+    let rows: unknown;
+    try { rows = typeof raw === "string" ? JSON.parse(raw) : null; } catch { rows = null; }
+    if (!Array.isArray(rows) || !rows.length || !rows.every(r => r && typeof r === "object" && !Array.isArray(r))) {
+      return NextResponse.json({ detail: "Provide a nonempty list of spreadsheet rows" }, { status: 400 });
     }
-
-    const user = await prisma.user.findUnique({
-      where: { email: session.user.email },
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: { plan: true, certificatesGenerated: true } });
+    if (!user) return NextResponse.json({ detail: "Unauthorized" }, { status: 401 });
+    const limit = certificateLimit(user.plan);
+    if (user.certificatesGenerated + rows.length > limit) {
+      return NextResponse.json({ detail: "The batch exceeds your remaining certificate allowance." }, { status: 403 });
+    }
+    const result = await fetch(service + "/generate", { method: "POST", headers: { "x-api-key": key }, body: form });
+    if (!result.ok) return new NextResponse(await result.text(), { status: result.status });
+    const zip = await result.blob();
+    // Only deliver a completed archive if the current plan and remaining allowance still admit it.
+    const charged = await prisma.user.updateMany({
+      where: { id: userId, plan: user.plan, ...(Number.isFinite(limit) ? { certificatesGenerated: { lte: limit - rows.length } } : {}) },
+      data: { certificatesGenerated: { increment: rows.length } },
     });
-
-    if (!user) {
-      return NextResponse.json({ detail: "User not found" }, { status: 401 });
-    }
-
-    // Get the FormData from the request
-    const formData = await req.formData();
-    const excelDataStr = formData.get("excel_data") as string;
-    
-    if (!excelDataStr) {
-      return NextResponse.json({ detail: "Missing excel_data" }, { status: 400 });
-    }
-
-    const excelData = JSON.parse(excelDataStr);
-    const requestedCerts = excelData.length;
-
-    // Check Usage Limits
-    let limit = 100;
-    if (user.plan === "PRO") limit = 10000;
-    if (user.plan === "EXPERT") limit = Infinity;
-
-    if (user.certificatesGenerated + requestedCerts > limit) {
-      return NextResponse.json(
-        { detail: `Plan limit exceeded. You have ${limit - user.certificatesGenerated} certificates remaining.` },
-        { status: 403 }
-      );
-    }
-
-    const BACKEND_API_KEY = process.env.BACKEND_API_KEY || "dev_secret_key";
-    
-    // Proxy the request to FastAPI
-    const response = await fetch(`${FASTAPI_URL}/generate`, {
-      method: "POST",
-      headers: {
-        "x-api-key": BACKEND_API_KEY,
-      },
-      body: formData,
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      return new NextResponse(errorText, { status: response.status });
-    }
-
-    // Increment Usage
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        certificatesGenerated: {
-          increment: requestedCerts,
-        },
-      },
-    });
-
-    // Return the ZIP file
-    const zipBlob = await response.blob();
-    return new NextResponse(zipBlob, {
-      headers: {
-        "Content-Type": "application/zip",
-        "Content-Disposition": 'attachment; filename="certificates.zip"',
-      },
-    });
-  } catch (err: any) {
-    console.error("API Proxy Error:", err);
-    return NextResponse.json({ detail: err.message || "Proxy error" }, { status: 500 });
+    if (!charged.count) return NextResponse.json({ detail: "Your plan or remaining allowance changed. Refresh the dashboard." }, { status: 409 });
+    return new NextResponse(zip, { headers: { "Content-Type": "application/zip", "Content-Disposition": 'attachment; filename="certificates.zip"' } });
+  } catch {
+    return NextResponse.json({ detail: "Could not complete this certificate batch." }, { status: 502 });
   }
 }

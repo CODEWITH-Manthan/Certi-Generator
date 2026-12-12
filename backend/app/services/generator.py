@@ -102,7 +102,7 @@ def download_required_fonts():
                     url, 
                     headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
                 )
-                with urllib.request.urlopen(req) as response:
+                with urllib.request.urlopen(req, timeout=10) as response:
                     with open(font_path, 'wb') as out_file:
                         out_file.write(response.read())
                 logger.info(f"Successfully cached font: {name}.ttf")
@@ -137,7 +137,9 @@ def generate_certificates_zip(
     try:
         template_img = Image.open(io.BytesIO(template_bytes))
         # Pillow requires RGB mode to export directly to PDF container
-        if template_img.mode == 'RGBA':
+        if template_img.width * template_img.height > 16_000_000:
+            raise ValueError('The template exceeds 16 megapixels')
+        if template_img.mode != 'RGB':
             template_img = template_img.convert('RGB')
     except Exception as e:
         logger.error(f"Failed to load template image: {e}")
@@ -151,6 +153,7 @@ def generate_certificates_zip(
     pdf_temp_dir.mkdir(parents=True, exist_ok=True)
 
     generated_files = []
+    used_names = set()
 
     try:
         # Loop through each student row
@@ -272,7 +275,12 @@ def generate_certificates_zip(
                 base_filename = f"Certificate_{sanitize_filename(recipient_val)}"
 
             pdf_filename = f"{base_filename}.pdf"
-            pdf_path = pdf_temp_dir / pdf_filename
+            suffix = 2
+            while pdf_filename.casefold() in used_names:
+                pdf_filename = f"{base_filename}_{suffix}.pdf"
+                suffix += 1
+            used_names.add(pdf_filename.casefold())
+            pdf_path = pdf_temp_dir / f"{idx + 1}.pdf"
 
             # Save frame directly as PDF page
             cert_canvas.save(pdf_path, "PDF")

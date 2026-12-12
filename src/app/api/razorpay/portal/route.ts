@@ -1,9 +1,9 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { razorpay } from "@/lib/razorpay";
+import { getRazorpay } from "@/lib/razorpay";
 
-export async function POST(req: NextRequest) {
+export async function POST() {
   try {
     const session = await auth();
     if (!session || !session.user || !session.user.email) {
@@ -18,6 +18,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ detail: "No active Razorpay subscription found" }, { status: 400 });
     }
 
+    const razorpay = getRazorpay();
     const subscription = await razorpay.subscriptions.fetch(user.razorpaySubscriptionId);
 
     if (subscription && subscription.short_url) {
@@ -25,7 +26,7 @@ export async function POST(req: NextRequest) {
     } else {
       return NextResponse.json({ detail: "Could not retrieve subscription URL" }, { status: 400 });
     }
-  } catch (err: any) {
+  } catch (err) {
     console.error("Razorpay Portal Error:", err);
     return NextResponse.json({ detail: "Internal Server Error" }, { status: 500 });
   }

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Check, Star, Zap, Shield, FileBadge, ArrowRight, Upload } from "lucide-react";
+import { Check, Zap, FileBadge, ArrowRight, Upload } from "lucide-react";
 
 export default function Home() {
   return (
@@ -9,16 +9,12 @@ export default function Home() {
         <div className="absolute top-10 left-10 w-24 h-24 bg-cyan-400 border-4 border-black rotate-12 -z-10 shadow-[8px_8px_0_#000]" />
         <div className="absolute bottom-20 right-10 w-32 h-32 bg-yellow-400 border-4 border-black -rotate-6 rounded-full -z-10 shadow-[8px_8px_0_#000]" />
         
-        <div className="brut-label brut-label-yellow mb-6 text-sm py-2 px-4 shadow-[4px_4px_0_#000]">
-          v2.0 is live! ⚡️
-        </div>
-        
         <h1 className="text-5xl md:text-7xl font-black mb-6 uppercase tracking-tighter leading-none" style={{ textShadow: "4px 4px 0 #FFD60A" }}>
-          Generate Certificates <br /> Like a Machine.
+          Prepare certificate batches <br /> with AI.
         </h1>
         
         <p className="text-lg md:text-xl font-medium max-w-2xl mb-10 text-gray-800 border-l-4 border-black pl-4 text-left">
-          Stop manually creating certificates. Upload a spreadsheet, pick a template, and generate thousands of certificates in seconds. Designed for speed, built for scale.
+          Upload your spreadsheet and template. The batch assistant maps columns, flags missing values, and prepares a preview for you to review before generating PDFs.
         </p>
         
         <div className="flex flex-wrap items-center justify-center gap-4">

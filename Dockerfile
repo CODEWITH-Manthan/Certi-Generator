@@ -1,29 +1,29 @@
-# Stage 1: Build the React application
-FROM node:20-alpine as build
-
+FROM node:22-bookworm-slim AS dependencies
 WORKDIR /app
-
-# Copy package files and install dependencies
-COPY package.json package-lock.json ./
+RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
+COPY package.json package-lock.json .npmrc prisma.config.ts ./
+COPY prisma/schema.prisma prisma/schema.prisma
 RUN npm ci
 
-# Copy the rest of the application code
+FROM dependencies AS migrations
+ENV NODE_ENV=production
+COPY prisma/migrations prisma/migrations
+USER node
+CMD ["node", "node_modules/prisma/build/index.js", "migrate", "deploy"]
+
+FROM dependencies AS build
 COPY . .
+ARG NEXT_PUBLIC_RAZORPAY_KEY_ID
+ARG NEXT_PUBLIC_RAZORPAY_PLAN_ID_PRO
+ARG NEXT_PUBLIC_RAZORPAY_PLAN_ID_EXPERT
+RUN BUILD_STANDALONE=1 npm run build
 
-# Build the application
-# We can pass env vars here if needed during build
-# ARG VITE_API_URL
-# ENV VITE_API_URL=$VITE_API_URL
-RUN npm run build
-
-# Stage 2: Serve the application with Nginx
-FROM nginx:alpine
-
-# Copy the built assets from the build stage to Nginx
-COPY --from=build /app/dist /usr/share/nginx/html
-
-# Expose port 80
-EXPOSE 80
-
-# Start Nginx server
-CMD ["nginx", "-g", "daemon off;"]
+FROM node:22-bookworm-slim AS frontend
+WORKDIR /app
+ENV NODE_ENV=production HOSTNAME=0.0.0.0
+COPY --from=build --chown=node:node /app/.next/standalone ./
+COPY --from=build --chown=node:node /app/.next/static ./.next/static
+COPY --from=build --chown=node:node /app/public ./public
+USER node
+EXPOSE 3000
+CMD ["node", "server.js"]

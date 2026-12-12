@@ -1,6 +1,14 @@
 node_modules
 dist
-.env
+**/.env
+**/.env.*
 .git
 .agent
 temp
+.next
+old_frontend
+backend
+*.db
+prisma/*.db
+temp-next-app
+students.xlsx

@@ -1,57 +1,41 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import crypto from "crypto";
+import { getRazorpay } from "@/lib/razorpay";
+import { paidPlan } from "@/lib/plans";
 
-export async function POST(req: NextRequest) {
+export async function POST(request: Request) {
+  const userId = (await auth())?.user?.id;
+  if (!userId) return NextResponse.json({ detail: "Unauthorized" }, { status: 401 });
+  const body = await request.json().catch(() => null);
+  const { razorpay_payment_id: payment, razorpay_subscription_id: id, razorpay_signature: signature } = body ?? {};
+  const secret = process.env.RAZORPAY_KEY_SECRET;
+  if (!secret) return NextResponse.json({ detail: "Payments are unavailable" }, { status: 503 });
+  if (typeof payment !== "string" || typeof id !== "string" || typeof signature !== "string" ||
+      !/^[a-f0-9]{64}$/i.test(signature)) {
+    return NextResponse.json({ detail: "Invalid payment response" }, { status: 400 });
+  }
+  const expected = createHmac("sha256", secret).update(payment + "|" + id).digest();
+  if (!timingSafeEqual(expected, Buffer.from(signature, "hex"))) {
+    return NextResponse.json({ detail: "Invalid signature" }, { status: 400 });
+  }
   try {
-    const session = await auth();
-    if (!session || !session.user || !session.user.email) {
-      return NextResponse.json({ detail: "Unauthorized" }, { status: 401 });
+    const sub = await getRazorpay().subscriptions.fetch(id);
+    const plan = paidPlan(sub.plan_id);
+    const user = await prisma.user.findUnique({ where: { id: userId },
+      select: { razorpaySubscriptionId: true, razorpayCustomerId: true } });
+    const owned = sub.notes?.userId === userId || user?.razorpaySubscriptionId === id ||
+      (user?.razorpayCustomerId && user.razorpayCustomerId === sub.customer_id);
+    if (!user || !owned || !plan || !["authenticated", "active"].includes(sub.status)) {
+      return NextResponse.json({ detail: "Subscription could not be verified for this account" }, { status: 403 });
     }
-
-    const {
-      razorpay_payment_id,
-      razorpay_subscription_id,
-      razorpay_signature,
-      planId
-    } = await req.json();
-
-    const text = razorpay_payment_id + "|" + razorpay_subscription_id;
-    const generated_signature = crypto
-      .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET as string)
-      .update(text)
-      .digest("hex");
-
-    if (generated_signature !== razorpay_signature) {
-      return NextResponse.json({ detail: "Invalid Signature" }, { status: 400 });
-    }
-
-    // Determine the plan based on the planId
-    let newPlan = "FREE";
-    if (planId === process.env.NEXT_PUBLIC_RAZORPAY_PLAN_ID_PRO) {
-      newPlan = "PRO";
-    } else if (planId === process.env.NEXT_PUBLIC_RAZORPAY_PLAN_ID_EXPERT) {
-      newPlan = "EXPERT";
-    }
-
-    // Initial period end. Webhooks will update this to exact dates.
-    const periodEnd = new Date();
-    periodEnd.setDate(periodEnd.getDate() + 30);
-
-    await prisma.user.update({
-      where: { email: session.user.email },
-      data: {
-        plan: newPlan,
-        razorpaySubscriptionId: razorpay_subscription_id,
-        razorpayPlanId: planId,
-        razorpayCurrentPeriodEnd: periodEnd,
-      },
-    });
-
-    return NextResponse.json({ success: true, plan: newPlan });
-  } catch (err: any) {
-    console.error("Razorpay Verify Error:", err);
-    return NextResponse.json({ detail: "Internal Server Error" }, { status: 500 });
+    await prisma.user.update({ where: { id: userId }, data: {
+      plan, razorpaySubscriptionId: sub.id, razorpayPlanId: sub.plan_id,
+      razorpayCurrentPeriodEnd: sub.current_end ? new Date(Number(sub.current_end) * 1000) : null,
+    } });
+    return NextResponse.json({ success: true, plan });
+  } catch {
+    return NextResponse.json({ detail: "Subscription verification unavailable" }, { status: 502 });
   }
 }

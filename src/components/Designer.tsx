@@ -32,6 +32,7 @@ interface DesignerProps {
   templateUrl: string;
   columns: string[];
   fields: Record<string, FieldConfig>;
+  previewRevision: number;
   sampleData?: Record<string, string>;
   onChange: (fields: Record<string, FieldConfig>) => void;
 }
@@ -110,12 +111,17 @@ export const Designer: React.FC<DesignerProps> = ({
   columns,
   fields,
   sampleData,
+  previewRevision,
   onChange,
 }) => {
-  const containerRef = useRef<HTMLDivElement>(null);
+  const containerRef = useRef<HTMLImageElement>(null);
   const [activeField, setActiveField] = useState<string>("name");
   const [isPreviewMode, setIsPreviewMode] = useState<boolean>(false);
   const [containerDimensions, setContainerDimensions] = useState({ width: 0, height: 0 });
+
+  useEffect(() => {
+    if (previewRevision) setIsPreviewMode(true);
+  }, [previewRevision]);
 
   // Inject Google Fonts into document head once
   useEffect(() => {
@@ -164,7 +170,7 @@ export const Designer: React.FC<DesignerProps> = ({
     window.addEventListener("mouseup", handleMouseUp);
   };
 
-  const updateFieldProperty = (fieldKey: string, key: keyof FieldConfig, value: any) => {
+  const updateFieldProperty = <K extends keyof FieldConfig,>(fieldKey: string, key: K, value: FieldConfig[K]) => {
     onChange({ ...fields, [fieldKey]: { ...fields[fieldKey], [key]: value } });
   };
 
@@ -232,8 +238,10 @@ export const Designer: React.FC<DesignerProps> = ({
           background: "#0f0f1a",
           boxShadow: "0 20px 60px rgba(0,0,0,0.4)",
         }}>
+          {/* A user-selected blob URL is measured directly for drag positioning. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            ref={containerRef as any}
+            ref={containerRef}
             src={templateUrl}
             alt="Certificate Template"
             onLoad={updateDimensions}
@@ -248,7 +256,7 @@ export const Designer: React.FC<DesignerProps> = ({
 
             let displayText = field.column ? `[${field.column}]` : field.previewText;
             if (isPreviewMode) {
-              displayText = (field.column && sampleData?.[field.column]) || field.previewText;
+              displayText = field.column ? sampleData?.[field.column] ?? "" : "";
             }
 
             return (

@@ -1,5 +1,5 @@
 import React from "react";
-import { FileBadge, Shield, Zap } from "lucide-react";
+import { FileBadge } from "lucide-react";
 import Link from "next/link";
 import { auth } from "@/lib/auth";
 
@@ -70,7 +70,7 @@ export default async function Navbar() {
 
       {/* Right side */}
       <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-        {session ? (
+        {session?.user?.id ? (
           <Link href="/dashboard" className="brut-btn brut-btn-yellow" style={{ padding: "8px 16px" }}>
             Dashboard
           </Link>

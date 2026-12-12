@@ -30,7 +30,7 @@ def test_certificate_generator():
     mock_data = [
         {"Student Name": "Alice Johnson", "Course Name": "Intro to Robotics", "Issue Date": "2026-06-08", "Cert ID": "CERT-001"},
         {"Student Name": "Bob Smith", "Course Name": "Mastering Python", "Issue Date": "2026-06-09", "Cert ID": "CERT-002"},
-        {"Student Name": "Charlie Brown", "Course Name": "Quantum Computing", "Issue Date": "2026-06-10", "Cert ID": "CERT-003"}
+        {"Student Name": "Alice Johnson", "Course Name": "Quantum Computing", "Issue Date": "2026-06-10", "Cert ID": "CERT-003"}
     ]
 
     # 4. Create mapping configuration matching our mock data
@@ -101,11 +101,13 @@ def test_certificate_generator():
         expected_names = [
             "Certificate_Alice Johnson.pdf",
             "Certificate_Bob Smith.pdf",
-            "Certificate_Charlie Brown.pdf",
+            "Certificate_Alice Johnson_2.pdf",
         ]
         for name in expected_names:
             assert name in file_list, f"Expected file '{name}' was not found in the ZIP archive!"
             
+        assert zip_file.read(expected_names[0]) != zip_file.read(expected_names[2]), "Duplicate names must retain distinct certificates"
+
     print("--- All Tests Completed Successfully! (Green Status) ---")
 
 if __name__ == "__main__":

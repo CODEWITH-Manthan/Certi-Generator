@@ -1,6 +1,8 @@
 import io
 import json
+from contextlib import asynccontextmanager
 import logging
+from zipfile import ZipFile, BadZipFile
 import pandas as pd
 # pyrefly: ignore [missing-import]
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Response, Depends, Header
@@ -14,9 +16,20 @@ from app.services.generator import download_required_fonts, generate_certificate
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="Certificate Generator API", version="1.0.0")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    download_required_fonts()
+    yield
+
+
+app = FastAPI(title="Certificate Generator API", version="1.0.0", lifespan=lifespan)
 
 import os
+import hmac
+from pathlib import Path
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 # CORS Middleware config
 allowed_origins_env = os.getenv("ALLOWED_ORIGINS", "*")
@@ -30,41 +43,51 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-BACKEND_API_KEY = os.getenv("BACKEND_API_KEY", "dev_secret_key")
+BACKEND_API_KEY = os.getenv("BACKEND_API_KEY")
 
 async def verify_api_key(x_api_key: str = Header(None)):
-    if x_api_key != BACKEND_API_KEY:
+    if not BACKEND_API_KEY:
+        raise HTTPException(status_code=503, detail="Certificate service is not configured")
+    if not x_api_key or not hmac.compare_digest(x_api_key, BACKEND_API_KEY):
         raise HTTPException(status_code=401, detail="Invalid or missing API Key")
 
-@app.on_event("startup")
-def startup_event():
-    logger.info("Initializing Certificate Generator Application...")
-    # Cache fonts dynamically on start
-    download_required_fonts()
+@app.get("/health")
+def health():
+    if not BACKEND_API_KEY:
+        raise HTTPException(status_code=503, detail="Service is not configured")
+    return {"status": "ok"}
+
 
 @app.post("/api/parse-excel", dependencies=[Depends(verify_api_key)])
-async def parse_excel(excel: UploadFile = File(...)):
+def parse_excel(excel: UploadFile = File(...)):
     """
     Parses Excel spreadsheet in memory and returns columns and all row data as JSON.
     Does not save anything to disk.
     """
     # Verify extension
-    if not excel.filename.endswith(".xlsx"):
+    if not (excel.filename or "").lower().endswith(".xlsx"):
         raise HTTPException(status_code=400, detail="Only .xlsx Excel spreadsheets are supported.")
     
     try:
-        content = await excel.read()
+        content = excel.file.read(10 * 1024 * 1024 + 1)
+        if len(content) > 10 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="The workbook exceeds 10 MiB")
+        with ZipFile(io.BytesIO(content)) as archive:
+            if sum(entry.file_size for entry in archive.infolist()) > 64 * 1024 * 1024:
+                raise HTTPException(status_code=413, detail="The expanded workbook exceeds 64 MiB")
         df = pd.read_excel(io.BytesIO(content), dtype=str).fillna("") # Load all rows
+        df.columns = df.columns.map(str)
         columns = df.columns.tolist()
         data = df.to_dict(orient='records')
         sample_data = data[0] if len(data) > 0 else {}
         return {"columns": columns, "data": data, "sample_data": sample_data}
-    except Exception as e:
-        logger.error(f"Error parsing Excel columns: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to read spreadsheet: {str(e)}")
+    except HTTPException:
+        raise
+    except (ValueError, BadZipFile, KeyError):
+        raise HTTPException(status_code=400, detail="Could not read this Excel workbook")
 
 @app.post("/api/generate", dependencies=[Depends(verify_api_key)])
-async def generate_certificates(
+def generate_certificates(
     template: UploadFile = File(...),
     excel_data: str = Form(...), # Sent as a serialized JSON string containing list of dicts
     mapping: str = Form(...) # Sent as a serialized JSON string
@@ -74,7 +97,7 @@ async def generate_certificates(
     Draws certificates in memory, compiles PDFs into a ZIP archive, and streams the download.
     """
     # 1. Validations
-    if not template.filename.lower().endswith((".png", ".jpg", ".jpeg")):
+    if not (template.filename or "").lower().endswith((".png", ".jpg", ".jpeg")):
         raise HTTPException(status_code=400, detail="Template must be a PNG or JPG graphic.")
 
     try:
@@ -85,7 +108,9 @@ async def generate_certificates(
         raise HTTPException(status_code=400, detail="Payloads must be valid JSON strings.")
 
     try:
-        template_bytes = await template.read()
+        template_bytes = template.file.read(5 * 1024 * 1024 + 1)
+        if len(template_bytes) > 5 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="The template exceeds 5 MiB")
         
         # 2. Run Generation Service
         zip_data = generate_certificates_zip(
@@ -103,6 +128,8 @@ async def generate_certificates(
             }
         )
 
+    except HTTPException:
+        raise
     except ValueError as val_err:
         # User error or formatting failures
         logger.error(f"Validation error during generation: {val_err}")
@@ -110,4 +137,4 @@ async def generate_certificates(
     except Exception as err:
         # Unexpected server runtime failures
         logger.error(f"Internal generation error: {err}")
-        raise HTTPException(status_code=500, detail=f"Generation failed: {str(err)}")
+        raise HTTPException(status_code=500, detail="Certificate generation failed")

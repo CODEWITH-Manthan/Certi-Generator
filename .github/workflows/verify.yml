@@ -1,0 +1,45 @@
+name: Verify CertiGen
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  production-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      COMPOSE_PROJECT_NAME: certigen-ci
+      COMPOSE_FILE: docker-compose.yml:compose.stack.yml
+      AUTH_URL: http://localhost:3185
+      APP_PORT: "3185"
+      OLLAMA_MODEL: llama3.2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Set disposable service credentials
+        run: |
+          for key in AUTH_SECRET BACKEND_API_KEY POSTGRES_PASSWORD; do
+            value=$(openssl rand -hex 32)
+            echo "::add-mask::$value"
+            echo "$key=$value" >> "$GITHUB_ENV"
+          done
+      - name: Start the production stack
+        run: docker compose up -d --build --wait --wait-timeout 1200 frontend
+      - name: Verify model, login and certificate generation
+        run: |
+          node --experimental-strip-types --test tests/batch-plan.test.mjs
+          docker compose exec -T backend python -B tests/test_generator.py
+          node tests/production-smoke.mjs
+      - name: Service status
+        if: failure()
+        run: docker compose ps -a
+      - name: Tear down disposable stack
+        if: always()
+        run: docker compose down --volumes
